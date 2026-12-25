@@ -12,6 +12,7 @@ import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.MediaSessionCompat.*
 import androidx.core.app.NotificationManagerCompat
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
+import androidx.media3.common.C
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -70,6 +71,9 @@ class ServiceModule(private val service: MediaPlayerService) {
     @ServiceScope
     fun exoPlayer(): ExoPlayer =
         ExoPlayer.Builder(attributedContext)
+            // Hold CPU and Wi-Fi locks while playing or buffering, so streaming survives the
+            // screen turning off. ExoPlayer releases both whenever playback pauses or stops.
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             // Disable embedded ID3 metadata parsing (e.g. APIC artwork frames). Chronicle fetches
             // cover art separately via Plex, and cloning large embedded images into MediaMetadata
             // caused OutOfMemoryError in MediaMetadata.Builder.maybeSetArtworkData.
