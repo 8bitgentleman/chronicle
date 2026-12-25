@@ -10,6 +10,9 @@
 
     <!-- RecyclerView list item defaults -->
     <dimen name="list_icon_size">32dp</dimen>
+    <!-- An icon of list_icon_size with padding around it, so that it is easy enough to hit -->
+    <dimen name="touch_target_size">48dp</dimen>
+    <dimen name="touch_target_icon_padding">8dp</dimen>
     <dimen name="list_item_height">56dp</dimen>
     <dimen name="keyline_x_offset">64dp</dimen>
 
