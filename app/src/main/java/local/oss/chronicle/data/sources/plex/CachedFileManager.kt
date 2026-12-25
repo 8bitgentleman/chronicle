@@ -478,10 +478,12 @@ class CachedFileManager
                 }
             }
 
-            // Update cached status for the books containing any added/removed tracks
-            alteredTracks.map {
-                trackRepository.getBookIdForTrack(it)
-            }.distinct().forEach { bookId: String ->
+            // Update cached status for the books containing any added/removed tracks, and for books
+            // which lost their flag while their tracks kept theirs (e.g. the book was removed from
+            // the database and added again by a later sync)
+            val alteredBookIds = alteredTracks.map { trackRepository.getBookIdForTrack(it) }.toSet()
+            val cachedBookIds = trackRepository.getCachedTracks().map { it.parentKey }
+            (alteredBookIds + cachedBookIds).forEach { bookId: String ->
                 Timber.i("Book: $bookId")
                 if (bookId == NO_AUDIOBOOK_FOUND_ID) {
                     return@forEach
@@ -491,7 +493,7 @@ class CachedFileManager
                 val bookTrackCount = trackRepository.getTrackCountForBookAsync(bookId)
                 val isBookCached = bookTrackCacheCount == bookTrackCount && bookTrackCount > 0
                 val book = bookRepository.getAudiobookAsync(bookId)
-                if (book != null) {
+                if (book != null && (bookId in alteredBookIds || book.isCached != isBookCached)) {
                     bookRepository.update(
                         book.copy(
                             isCached = isBookCached,

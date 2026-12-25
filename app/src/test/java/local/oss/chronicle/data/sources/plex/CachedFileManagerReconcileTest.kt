@@ -219,4 +219,26 @@ class CachedFileManagerReconcileTest {
                 )
             }
         }
+
+    @Test
+    fun `book which lost its flag while its tracks kept theirs is marked downloaded again`() =
+        runTest {
+            val track =
+                MediaItemTrack(
+                    id = "plex:1",
+                    parentKey = bookId,
+                    media = "/library/parts/1/1/file.mp3",
+                    cached = true,
+                )
+            tempFolder.newFile(track.getCachedFileName()).writeBytes(ByteArray(10) { 1 })
+            coEvery { trackRepository.getCachedTracks() } returns listOf(track)
+            coEvery { trackRepository.getCachedTrackCountForBookAsync(bookId) } returns 1
+            coEvery { trackRepository.getTrackCountForBookAsync(bookId) } returns 1
+            coEvery { bookRepository.getAudiobookAsync(bookId) } returns
+                Audiobook(id = bookId, libraryId = "plex:library:1", source = 1L, isCached = false)
+
+            manager().refreshTrackDownloadedStatus()
+
+            coVerify { bookRepository.update(match { it.id == bookId && it.isCached }) }
+        }
 }

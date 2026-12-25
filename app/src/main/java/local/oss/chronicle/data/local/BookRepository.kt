@@ -262,31 +262,38 @@ class BookRepository
 
             prefsRepo.lastRefreshTimeStamp = System.currentTimeMillis()
             val networkBooks: MutableList<Audiobook> = mutableListOf()
-            withContext(Dispatchers.IO) {
-                try {
-                    val library = plexPrefsRepo.library ?: return@withContext
-                    val libraryIdNumeric = library.id
-                    val libraryId = "plex:library:$libraryIdNumeric"
-                    var booksLeft = 1L
-                    // Maximum number of pages of data we fetch. Failsafe in case of bad data from the
-                    // server since we don't want infinite loops. This limits us to a maximum 1,000,000
-                    // tracks for now
-                    val maxIterations = 5000
-                    var i = 0
-                    while (booksLeft > 0 && i < maxIterations) {
-                        val response =
-                            plexMediaService
-                                .retrieveAlbumPage(libraryIdNumeric, i * 100)
-                                .plexMediaContainer
-                        booksLeft = response.totalSize - (response.offset + response.size)
-                        networkBooks.addAll(response.asAudiobooks(libraryId))
-                        i++
+            val loadedAllPages =
+                withContext(Dispatchers.IO) {
+                    try {
+                        val library = plexPrefsRepo.library ?: return@withContext false
+                        val libraryIdNumeric = library.id
+                        val libraryId = "plex:library:$libraryIdNumeric"
+                        var booksLeft = 1L
+                        // Maximum number of pages of data we fetch. Failsafe in case of bad data from the
+                        // server since we don't want infinite loops. This limits us to a maximum 1,000,000
+                        // tracks for now
+                        val maxIterations = 5000
+                        var i = 0
+                        while (booksLeft > 0 && i < maxIterations) {
+                            val response =
+                                plexMediaService
+                                    .retrieveAlbumPage(libraryIdNumeric, i * 100)
+                                    .plexMediaContainer
+                            booksLeft = response.totalSize - (response.offset + response.size)
+                            networkBooks.addAll(response.asAudiobooks(libraryId))
+                            i++
+                        }
+                        true
+                    } catch (t: Throwable) {
+                        Timber.i("Failed to retrieve books: $t")
+                        false
                     }
-                } catch (t: Throwable) {
-                    Timber.i("Failed to retrieve books: $t")
                 }
+            // Books missing from [networkBooks] are deleted below, so an incomplete list would wipe
+            // books (and their downloaded status) which still exist on the server
+            if (!loadedAllPages) {
+                return
             }
-            //    ^^^ quit on network failure- nothing below matters without new books from server
 
             val localBooks = withContext(Dispatchers.IO) { bookDao.getAudiobooks() }
 
