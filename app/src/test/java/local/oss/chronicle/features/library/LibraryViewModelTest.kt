@@ -3,9 +3,11 @@ package local.oss.chronicle.features.library
 import android.content.SharedPreferences
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.ObsoleteCoroutinesApi
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -412,21 +414,26 @@ class LibraryViewModelTest {
             viewModel = newViewModel()
             var shown = emptyList<Audiobook>()
             viewModel.books.observeForever { shown = it }
-            waitUntil { shown.size == testBooks.size }
+            waitForBackgroundWork()
+            assertThat(shown.size, `is`(testBooks.size))
 
             allBooks.value = testBooks.map { it.copy(viewCount = 7L) }
 
-            waitUntil { shown.isNotEmpty() && shown.all { it.viewCount == 7L } }
+            waitForBackgroundWork()
+            assertThat(shown.map { it.viewCount }, `is`(testBooks.map { 7L }))
         }
 
-    /** The list is put together on another thread, so the test's scheduler can't wait for it */
-    private fun TestScope.waitUntil(condition: () -> Boolean) {
-        repeat(200) {
+    /**
+     * The list is put together on other threads, which the test's scheduler doesn't wait for. All
+     * of them have to finish, because one which outlives its test makes another test fail.
+     */
+    private fun TestScope.waitForBackgroundWork() {
+        repeat(500) {
             advanceUntilIdle()
-            if (condition()) return
+            if (viewModel.viewModelScope.coroutineContext.job.children.none()) return
             Thread.sleep(10)
         }
-        throw AssertionError("Condition wasn't met in time")
+        throw AssertionError("The view model didn't finish in time")
     }
 
     private fun newViewModel(): LibraryViewModel =
