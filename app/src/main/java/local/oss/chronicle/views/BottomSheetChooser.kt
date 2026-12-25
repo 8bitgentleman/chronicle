@@ -87,7 +87,31 @@ class BottomSheetChooser : FrameLayout {
 
     private val optionsAdapter = OptionsListAdapter(BottomChooserListener.emptyListener)
 
+    /** Called when the chooser is closed without choosing anything */
+    var onDismissed: () -> Unit = {}
+
+    private var isOpen = false
+
+    private fun dismiss() {
+        onDismissed()
+        hide(wasBackgroundClicked = true)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (isOpen) {
+            context.findOpenSheets()?.add(this, ::dismiss)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        context.findOpenSheets()?.remove(this)
+        super.onDetachedFromWindow()
+    }
+
     fun hide(wasBackgroundClicked: Boolean) {
+        isOpen = false
+        context.findOpenSheets()?.remove(this)
         listener.onChooserClosed(wasBackgroundClicked)
         val binding = findViewById<View>(R.id.bottom_sheet).tag as ViewBottomSheetChooserBinding
         val animDuration = context.resources.getInteger(R.integer.short_animation_ms).toLong()
@@ -113,6 +137,8 @@ class BottomSheetChooser : FrameLayout {
     }
 
     fun show() {
+        isOpen = true
+        context.findOpenSheets()?.add(this, ::dismiss)
         val binding = findViewById<View>(R.id.bottom_sheet).tag as ViewBottomSheetChooserBinding
         binding.bottomSheetContainer.visibility = View.VISIBLE
         binding.bottomSheetContainer.translationY = measuredHeight.toFloat()
@@ -138,7 +164,7 @@ class BottomSheetChooser : FrameLayout {
         binding.title = FormattableString.LiteralString("Title")
         binding.listener = BottomChooserListener.emptyListener
         binding.tapToClose.setOnClickListener {
-            hide(wasBackgroundClicked = true)
+            dismiss()
         }
         binding.bottomSheetOptions.adapter = optionsAdapter
         binding.executePendingBindings()
@@ -210,6 +236,9 @@ class BottomSheetChooser : FrameLayout {
         val listener: BottomChooserListener,
         val shouldShow: Boolean,
     ) {
+        /** Whether the user closed the chooser, so it isn't shown again when its view is recreated */
+        var wasDismissed = false
+
         companion object {
             val EMPTY_BOTTOM_CHOOSER =
                 BottomChooserState(

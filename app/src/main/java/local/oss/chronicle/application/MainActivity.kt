@@ -50,11 +50,13 @@ import local.oss.chronicle.injection.modules.ActivityModule
 import local.oss.chronicle.injection.scopes.ActivityScope
 import local.oss.chronicle.navigation.Navigator
 import local.oss.chronicle.util.observeEvent
+import local.oss.chronicle.views.OpenSheets
+import local.oss.chronicle.views.OpenSheetsOwner
 import timber.log.Timber
 import javax.inject.Inject
 
 @ActivityScope
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), OpenSheetsOwner {
     @Inject
     lateinit var localBroadcastManager: LocalBroadcastManager
 
@@ -87,6 +89,8 @@ class MainActivity : AppCompatActivity() {
     lateinit var mediaServiceConnection: MediaServiceConnection
 
     var activityComponent: ActivityComponent? = null
+
+    override val openSheets = OpenSheets()
 
     override fun onDestroy() {
         activityComponent = null
@@ -175,8 +179,14 @@ class MainActivity : AppCompatActivity() {
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
+                    val isPlayerExpanded = viewModel.currentlyPlayingLayoutState.value == EXPANDED
+                    val visibleContainer =
+                        if (isPlayerExpanded) binding.currentlyPlayingFragmentContainer else binding.fragNavHost
+                    if (openSheets.closeTopmost(visibleContainer)) {
+                        return
+                    }
                     // If currently playing view is over fragments, close it via back button
-                    if (viewModel.currentlyPlayingLayoutState.value == EXPANDED) {
+                    if (isPlayerExpanded) {
                         viewModel.setBottomSheetState(COLLAPSED)
                         return
                     }

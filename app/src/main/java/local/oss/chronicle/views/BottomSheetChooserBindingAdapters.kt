@@ -15,7 +15,8 @@ fun setBottomChooserState(
 ) {
     bottomSheetChooser.setTitle(state.title)
     bottomSheetChooser.setOptionsSelectedListener(state.listener)
-    if (state.shouldShow) {
+    bottomSheetChooser.onDismissed = { state.wasDismissed = true }
+    if (state.shouldShow && !state.wasDismissed) {
         // Don't run showing animation if it's already showing
         if (bottomSheetChooser.findViewById<View>(R.id.tap_to_close).visibility != View.VISIBLE) {
             bottomSheetChooser.show()

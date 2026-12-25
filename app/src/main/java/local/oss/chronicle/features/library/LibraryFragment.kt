@@ -34,6 +34,7 @@ import local.oss.chronicle.databinding.FragmentLibraryBinding
 import local.oss.chronicle.navigation.Navigator
 import local.oss.chronicle.util.observeEvent
 import local.oss.chronicle.views.checkRadioButtonWithTag
+import local.oss.chronicle.views.findOpenSheets
 import timber.log.Timber
 import javax.inject.Inject
 
@@ -207,6 +208,13 @@ class LibraryFragment : Fragment() {
             val params = binding.filterView.layoutParams as CoordinatorLayout.LayoutParams
             val bottomSheetBehavior = params.behavior as BottomSheetBehavior
             bottomSheetBehavior.state = filterBottomSheetState
+
+            val openSheets = requireContext().findOpenSheets()
+            if (isFilterShown) {
+                openSheets?.add(binding.filterView) { viewModel.setFilterMenuVisible(false) }
+            } else {
+                openSheets?.remove(binding.filterView)
+            }
         }
 
         (activity as AppCompatActivity).setSupportActionBar(binding.toolbar)
@@ -293,6 +301,7 @@ class LibraryFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        view?.findViewById<View>(R.id.filter_view)?.let { context?.findOpenSheets()?.remove(it) }
         adapter = null
         super.onDestroyView()
     }
