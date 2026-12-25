@@ -100,14 +100,14 @@ class SettingsList : FrameLayout {
         ) : RecyclerView.ViewHolder(binding.root) {
             fun bind(preferenceModel: PreferenceModel) {
                 binding.model = preferenceModel
-                binding.preferenceSwitch.isChecked =
+                val isChecked =
                     if (prefsRepo.containsKey(preferenceModel.key)) {
                         prefsRepo.getBoolean(preferenceModel.key)
                     } else {
                         preferenceModel.defaultValue as Boolean
                     }
-                binding.preferenceSwitch.setOnCheckedChangeListener { _: CompoundButton, isChecked: Boolean ->
-                    prefsRepo.setBoolean(preferenceModel.key, isChecked)
+                binding.preferenceSwitch.bindChecked(isChecked) { newIsChecked ->
+                    prefsRepo.setBoolean(preferenceModel.key, newIsChecked)
                 }
                 binding.preferenceSwitchContent.setOnClickListener {
                     val newIsChecked = !binding.preferenceSwitch.isChecked
@@ -161,4 +161,19 @@ class SettingsList : FrameLayout {
             return oldItem.title == newItem.title && oldItem.explanation == newItem.explanation
         }
     }
+}
+
+/**
+ * Shows [isChecked] and reports later changes to [onChanged].
+ *
+ * A recycled row still has the listener of the setting it showed before, so that is removed first.
+ * Otherwise it would save this setting's value to the previous setting.
+ */
+internal fun CompoundButton.bindChecked(
+    isChecked: Boolean,
+    onChanged: (Boolean) -> Unit,
+) {
+    setOnCheckedChangeListener(null)
+    this.isChecked = isChecked
+    setOnCheckedChangeListener { _, newIsChecked -> onChanged(newIsChecked) }
 }
