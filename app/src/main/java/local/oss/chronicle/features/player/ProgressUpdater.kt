@@ -113,24 +113,8 @@ class SimpleProgressUpdater
          */
         override fun startRegularProgressUpdates() {
             requireNotNull(mediaController).let { controller ->
-                // Use the absolute track position from extras as baseline
-                val absolutePositionFromExtras = controller.playbackState?.extras?.getLong(MediaPlayerService.EXTRA_ABSOLUTE_TRACK_POSITION) ?: 0L
-
-                // Get auto-calculated chapter-relative position
-                val chapterRelativePosition = controller.playbackState?.currentPlayBackPosition ?: 0L
-
-                // Get chapter info to convert chapter-relative to absolute
-                val chapter = currentlyPlaying.chapter.value
-
-                // Calculate absolute position: use chapter-relative auto-calculated position + chapter start
-                // Fall back to extras if no valid chapter
-                val playerPosition =
-                    if (chapter != EMPTY_CHAPTER && chapterRelativePosition >= 0) {
-                        chapter.startTimeOffset + chapterRelativePosition
-                    } else {
-                        // No chapter or invalid chapter-relative position: use absolute from extras
-                        absolutePositionFromExtras
-                    }
+                val trackId = controller.metadata?.id ?: TRACK_NOT_FOUND
+                val playerPosition = controller.playbackState?.absoluteTrackPosition
                 val isPlaying = controller.playbackState?.isPlaying != false
                 val playbackState = controller.playbackState?.state
 
@@ -140,13 +124,13 @@ class SimpleProgressUpdater
                         "playerPosition=$playerPosition, " +
                         "isPlaying=$isPlaying, " +
                         "playbackState=$playbackState, " +
-                        "trackId=${controller.metadata?.id}",
+                        "trackId=$trackId",
                 )
 
-                if (isPlaying) {
+                if (isPlaying && playerPosition != null) {
                     serviceScope.launch(context = serviceScope.coroutineContext + Dispatchers.IO) {
                         updateProgress(
-                            controller.metadata?.id ?: TRACK_NOT_FOUND,
+                            trackId,
                             MediaPlayerService.PLEX_STATE_PLAYING,
                             playerPosition,
                             false,
@@ -168,24 +152,7 @@ class SimpleProgressUpdater
                 }
             val currentTrack = controller.metadata.id ?: return
 
-            // Use the absolute track position from extras as baseline
-            val absolutePositionFromExtras = controller.playbackState?.extras?.getLong(MediaPlayerService.EXTRA_ABSOLUTE_TRACK_POSITION) ?: 0L
-
-            // Get auto-calculated chapter-relative position
-            val chapterRelativePosition = controller.playbackState?.currentPlayBackPosition ?: 0L
-
-            // Get chapter info to convert chapter-relative to absolute
-            val chapter = currentlyPlaying.chapter.value
-
-            // Calculate absolute position: use chapter-relative auto-calculated position + chapter start
-            // Fall back to extras if no valid chapter
-            val playerPosition =
-                if (chapter != EMPTY_CHAPTER && chapterRelativePosition >= 0) {
-                    chapter.startTimeOffset + chapterRelativePosition
-                } else {
-                    // No chapter or invalid chapter-relative position: use absolute from extras
-                    absolutePositionFromExtras
-                }
+            val playerPosition = controller.playbackState.absoluteTrackPosition ?: return
             updateProgress(
                 currentTrack,
                 playbackState,

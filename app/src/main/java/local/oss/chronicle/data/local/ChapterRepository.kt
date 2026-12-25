@@ -94,7 +94,7 @@ class ChapterRepository
                                 bookId = bookId,
                             )
                         }?.filterTransitionMarkers().takeIf { !it.isNullOrEmpty() }
-                            ?: listOf(track.asChapter(0L, bookId))
+                            ?: listOf(track.asChapter(bookId))
                     }.sorted()
                 } catch (t: Throwable) {
                     Timber.e("Failed to load chapters: $t")

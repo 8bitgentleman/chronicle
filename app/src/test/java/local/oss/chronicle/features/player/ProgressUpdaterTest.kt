@@ -1,5 +1,9 @@
 package local.oss.chronicle.features.player
 
+import android.os.Bundle
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaControllerCompat
+import android.support.v4.media.session.PlaybackStateCompat
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
 import androidx.work.Operation
@@ -15,6 +19,7 @@ import local.oss.chronicle.data.local.IBookRepository
 import local.oss.chronicle.data.local.ITrackRepository
 import local.oss.chronicle.data.local.PrefsRepo
 import local.oss.chronicle.data.model.Audiobook
+import local.oss.chronicle.data.model.Chapter
 import local.oss.chronicle.data.model.MediaItemTrack
 import local.oss.chronicle.data.sources.plex.PlexMediaSource
 import local.oss.chronicle.features.currentlyplaying.CurrentlyPlaying
@@ -24,7 +29,9 @@ import org.junit.runner.RunWith
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.timeout
 import org.mockito.kotlin.verify
@@ -435,6 +442,75 @@ class ProgressUpdaterTest {
         verifyBlocking(trackRepository, timeout(5_000)) { updateTrackProgress(eq(90_000L), eq(track2.id), any()) }
         verifyBlocking(bookRepository, timeout(5_000)) { updateProgress(eq(book.id), any(), eq(690_000L)) }
         verify(mockWorkContinuation, timeout(5_000)).enqueue()
+    }
+
+    @Test
+    fun `going back into an earlier chapter saves where the player really is`() {
+        // The player went back to 95s, but the chapter being shown still starts at 100s. The
+        // position within that chapter is then reported as 0.
+        progressUpdater.mediaController = controllerReporting(chapterPosition = 0L, trackPosition = 95_000L)
+        whenever(playbackStateController.state).thenReturn(MutableStateFlow(stateInSecondChapter()))
+
+        progressUpdater.updateProgressWithoutParameters()
+
+        verifyBlocking(playbackStateController, timeout(5_000)) { updatePosition(0, 95_000L) }
+        verifyBlocking(trackRepository, timeout(5_000)) { updateTrackProgress(eq(95_000L), eq("plex:101"), any()) }
+    }
+
+    @Test
+    fun `nothing is saved while the player has no position`() =
+        testScope.runTest {
+            progressUpdater.mediaController = controllerReporting(chapterPosition = 0L, trackPosition = null)
+            whenever(playbackStateController.state).thenReturn(MutableStateFlow(stateInSecondChapter()))
+
+            progressUpdater.updateProgressWithoutParameters()
+
+            verify(playbackStateController, never()).state
+        }
+
+    private fun stateInSecondChapter(): PlaybackState {
+        val track = MediaItemTrack(id = "plex:101", parentKey = "plex:100", duration = 600_000L)
+        val chapters =
+            listOf(
+                Chapter(id = 1L, trackId = track.id, startTimeOffset = 0L, endTimeOffset = 100_000L),
+                Chapter(id = 2L, trackId = track.id, startTimeOffset = 100_000L, endTimeOffset = 600_000L),
+            )
+        val book =
+            Audiobook(
+                id = "plex:100",
+                libraryId = "plex:library:1",
+                source = PlexMediaSource.MEDIA_SOURCE_ID_PLEX,
+                chapters = chapters,
+            )
+        return PlaybackState(
+            audiobook = book,
+            tracks = listOf(track),
+            chapters = chapters,
+            currentTrackPositionMs = 100_000L,
+        )
+    }
+
+    private fun controllerReporting(
+        chapterPosition: Long,
+        trackPosition: Long?,
+    ): MediaControllerCompat {
+        val extras =
+            trackPosition?.let {
+                Bundle().apply { putLong(MediaPlayerService.EXTRA_ABSOLUTE_TRACK_POSITION, it) }
+            }
+        val playbackState =
+            PlaybackStateCompat.Builder()
+                .setState(PlaybackStateCompat.STATE_PAUSED, chapterPosition, 1f)
+                .setExtras(extras)
+                .build()
+        val metadata =
+            MediaMetadataCompat.Builder()
+                .putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, "plex:101")
+                .build()
+        return mock {
+            on { this.playbackState } doReturn playbackState
+            on { this.metadata } doReturn metadata
+        }
     }
 
     // Normal track operation (no mismatch) is already verified by existing tests like

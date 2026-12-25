@@ -154,6 +154,20 @@ class PlaybackStateController
         }
 
         /**
+         * Updates the current position to [positionMs] within the track with id [trackId]. Ignored
+         * if that track isn't part of the loaded audiobook.
+         */
+        suspend fun updatePositionInTrack(
+            trackId: String,
+            positionMs: Long,
+        ) {
+            val trackIndex = _state.value.tracks.indexOfFirst { it.id == trackId }
+            if (trackIndex >= 0) {
+                updatePosition(trackIndex, positionMs)
+            }
+        }
+
+        /**
          * Updates the playing state.
          * Called when playback starts or pauses.
          *
@@ -261,8 +275,10 @@ class PlaybackStateController
             val newChapter = newState.currentChapter
             val newChapterIndex = newState.currentChapterIndex
 
-            // Compare by chapter identity (startTimeOffset is unique per chapter)
-            if (previousChapter?.startTimeOffset != newChapter?.startTimeOffset) {
+            // Offsets are relative to the track, so chapters of different tracks can share one
+            if (previousChapter?.trackId != newChapter?.trackId ||
+                previousChapter?.startTimeOffset != newChapter?.startTimeOffset
+            ) {
                 Timber.d("$TAG: Chapter changed from ${previousChapter?.title} to ${newChapter?.title}")
                 chapterChangeListeners.forEach { listener ->
                     listener.onChapterChanged(previousChapter, newChapter, newChapterIndex)

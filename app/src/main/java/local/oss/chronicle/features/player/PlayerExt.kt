@@ -1,7 +1,9 @@
 package local.oss.chronicle.features.player
 
+import android.support.v4.media.MediaDescriptionCompat
 import android.view.Gravity
 import android.widget.Toast
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import local.oss.chronicle.R
 import local.oss.chronicle.application.Injector
@@ -142,3 +144,7 @@ fun Player.shouldKeepPlayingInBackground(): Boolean =
  * queue always reports position 0, and saving that would wipe the listener's progress.
  */
 fun Player.positionToSaveOnShutdown(): Long? = if (mediaItemCount > 0) currentPosition else null
+
+/** The id of the track this item plays, see [toMediaSource] */
+val MediaItem.trackId: String?
+    get() = (localConfiguration?.tag as? MediaDescriptionCompat)?.mediaId

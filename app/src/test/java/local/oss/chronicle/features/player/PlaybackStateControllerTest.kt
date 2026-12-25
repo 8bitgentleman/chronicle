@@ -20,6 +20,7 @@ import local.oss.chronicle.data.local.PrefsRepo
 import local.oss.chronicle.data.model.Audiobook
 import local.oss.chronicle.data.model.Chapter
 import local.oss.chronicle.data.model.MediaItemTrack
+import local.oss.chronicle.data.model.asChapterList
 import local.oss.chronicle.data.sources.plex.PlexMediaSource
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -727,5 +728,38 @@ class PlaybackStateControllerTest {
             assertEquals(testAudiobook, state.audiobook)
 
             // This ensures MediaSession metadata uses current state, not stale async values
+        }
+
+    @Test
+    fun `moving to the next file reports a chapter change when both chapters start at 0`() =
+        runTest {
+            val tracks =
+                listOf(
+                    MediaItemTrack(id = "plex:1", parentKey = "plex:9", duration = 60_000L),
+                    MediaItemTrack(id = "plex:2", parentKey = "plex:9", duration = 60_000L),
+                )
+            val book = Audiobook(id = "plex:9", libraryId = "plex:library:1", source = 1L)
+            controller.loadAudiobook(book, tracks, tracks.asChapterList(book.id))
+            val changedTo = mutableListOf<String?>()
+            controller.addChapterChangeListener(
+                object : OnChapterChangeListener {
+                    override fun onChapterChanged(
+                        previousChapter: Chapter?,
+                        newChapter: Chapter?,
+                        chapterIndex: Int,
+                    ) {
+                        changedTo += newChapter?.trackId
+                    }
+                },
+            )
+
+            controller.updatePositionInTrack("plex:2", 5_000L)
+
+            assertEquals(listOf("plex:2"), changedTo)
+            assertEquals(5_000L, controller.currentState.currentChapterPositionMs)
+
+            // A track from another book is ignored
+            controller.updatePositionInTrack("plex:3", 9_000L)
+            assertEquals(5_000L, controller.currentState.currentTrackPositionMs)
         }
 }

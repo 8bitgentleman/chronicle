@@ -611,9 +611,14 @@ class MediaPlayerService :
             }
 
         // Store absolute track position in extras to avoid confusion with chapter-relative position
+        // An idle player has no position to report
         val extras =
-            Bundle().apply {
-                putLong(EXTRA_ABSOLUTE_TRACK_POSITION, trackPosition)
+            if (player.playbackState == Player.STATE_IDLE) {
+                null
+            } else {
+                Bundle().apply {
+                    putLong(EXTRA_ABSOLUTE_TRACK_POSITION, trackPosition)
+                }
             }
 
         val builder =
@@ -1220,7 +1225,19 @@ class MediaPlayerService :
                         }
                     }
                 }
-                currentPlayer?.let { updateSessionMetadataFromPlayer(it) }
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    // Show the chapter which was seeked to right away, even while paused
+                    serviceScope.launch(Injector.get().unhandledExceptionHandler()) {
+                        playbackStateController.updatePositionInTrack(
+                            trackId = newPosition.mediaItem?.trackId ?: return@launch,
+                            positionMs = newPosition.positionMs,
+                        )
+                    }
+                }
+                currentPlayer?.let {
+                    updateSessionMetadataFromPlayer(it)
+                    updateSessionPlaybackState()
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -1458,20 +1475,11 @@ class MediaPlayerService :
             return
         }
 
-        // Get current position (same logic as ProgressUpdater)
-        val absolutePositionFromExtras =
-            mediaController.playbackState?.extras
-                ?.getLong(EXTRA_ABSOLUTE_TRACK_POSITION) ?: 0L
-        val chapterRelativePosition = mediaController.playbackState?.currentPlayBackPosition ?: 0L
-        // Read from synchronous state source to avoid race condition with async updates
-        val chapter = playbackStateController.state.value.currentChapter ?: EMPTY_CHAPTER
-
-        val playerPosition =
-            if (chapter != EMPTY_CHAPTER && chapterRelativePosition >= 0) {
-                chapter.startTimeOffset + chapterRelativePosition
-            } else {
-                absolutePositionFromExtras
-            }
+        val playerPosition = mediaController.playbackState?.absoluteTrackPosition
+        if (playerPosition == null) {
+            Timber.d("Skipping pause update - no position")
+            return
+        }
 
         // Force immediate network update (forceNetworkUpdate = true)
         progressUpdater.updateProgress(

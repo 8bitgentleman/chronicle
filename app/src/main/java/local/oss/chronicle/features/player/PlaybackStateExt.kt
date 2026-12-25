@@ -86,3 +86,16 @@ inline val PlaybackStateCompat.currentPlayBackPosition: Long
         } else {
             position
         }
+
+/**
+ * The player's position within the current track, or null if the player had none to report.
+ *
+ * [PlaybackStateCompat.getPosition] is relative to the chapter being shown, which can lag behind the
+ * player, so it must not be used to work out where in the track the player is.
+ */
+val PlaybackStateCompat.absoluteTrackPosition: Long?
+    get() {
+        val reported = extras?.takeIf { it.containsKey(MediaPlayerService.EXTRA_ABSOLUTE_TRACK_POSITION) } ?: return null
+        val playedSinceReport = currentPlayBackPosition - position
+        return reported.getLong(MediaPlayerService.EXTRA_ABSOLUTE_TRACK_POSITION) + playedSinceReport
+    }
