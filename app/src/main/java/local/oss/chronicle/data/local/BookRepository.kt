@@ -146,10 +146,20 @@ interface IBookRepository {
         isCached: Boolean,
     )
 
-    /** Sets the book's [Audiobook.progress] to 0 in the DB and the server */
-    suspend fun setWatched(bookId: String)
+    /**
+     * Marks the book as played on the server, then in the DB, where [Audiobook.progress] is also set
+     * to 0.
+     *
+     * @return false if the server couldn't be updated, in which case nothing has changed
+     */
+    suspend fun setWatched(bookId: String): Boolean
 
-    suspend fun setUnwatched(bookId: String)
+    /**
+     * Marks the book as not played on the server, then in the DB.
+     *
+     * @return false if the server couldn't be updated, in which case nothing has changed
+     */
+    suspend fun setUnwatched(bookId: String): Boolean
 
     /** Loads an [Audiobook] in from the network */
     suspend fun fetchBookAsync(
@@ -410,17 +420,17 @@ class BookRepository
             }
         }
 
-        override suspend fun setWatched(bookId: String) {
+        override suspend fun setWatched(bookId: String): Boolean =
             withContext(Dispatchers.IO) {
                 try {
                     // Extract numeric ID for Plex API call
-                    val numericId = bookId.removePrefix("plex:").toIntOrNull() ?: return@withContext
+                    val numericId = bookId.removePrefix("plex:").toIntOrNull() ?: return@withContext false
 
                     // Get audiobook to determine library ID
                     val audiobook = bookDao.getAudiobookAsync(bookId)
                     if (audiobook == null) {
                         Timber.w("Cannot set watched status - audiobook not found: $bookId")
-                        return@withContext
+                        return@withContext false
                     }
 
                     // Resolve library-specific server connection
@@ -431,23 +441,24 @@ class BookRepository
                     scopedService.watched(numericId.toString())
                     bookDao.setWatched(bookId)
                     bookDao.resetBookProgress(bookId)
+                    true
                 } catch (t: Throwable) {
                     Timber.e(t, "Failed to update watched status for bookId=$bookId")
+                    false
                 }
             }
-        }
 
-        override suspend fun setUnwatched(bookId: String) {
+        override suspend fun setUnwatched(bookId: String): Boolean =
             withContext(Dispatchers.IO) {
                 try {
                     // Extract numeric ID for Plex API call
-                    val numericId = bookId.removePrefix("plex:").toIntOrNull() ?: return@withContext
+                    val numericId = bookId.removePrefix("plex:").toIntOrNull() ?: return@withContext false
 
                     // Get audiobook to determine library ID
                     val audiobook = bookDao.getAudiobookAsync(bookId)
                     if (audiobook == null) {
                         Timber.w("Cannot set unwatched status - audiobook not found: $bookId")
-                        return@withContext
+                        return@withContext false
                     }
 
                     // Resolve library-specific server connection
@@ -457,11 +468,12 @@ class BookRepository
                     // Use scoped service to call the correct server
                     scopedService.unwatched(numericId.toString())
                     bookDao.setUnwatched(bookId)
+                    true
                 } catch (t: Throwable) {
                     Timber.e(t, "Failed to update unwatched status for bookId=$bookId")
+                    false
                 }
             }
-        }
 
         override suspend fun getMostRecentlyPlayed(): Audiobook {
             return bookDao.getMostRecent() ?: EMPTY_AUDIOBOOK

@@ -2,6 +2,7 @@ package local.oss.chronicle.features.library
 
 import android.content.SharedPreferences
 import android.text.format.Formatter
+import androidx.annotation.StringRes
 import androidx.lifecycle.*
 import kotlinx.coroutines.launch
 import local.oss.chronicle.R
@@ -163,8 +164,8 @@ class LibraryViewModel(
             return@QuintLiveDataAsync results
         }
 
-    private var _messageForUser = MutableLiveData<Event<String>>()
-    val messageForUser: LiveData<Event<String>>
+    private var _messageForUser = MutableLiveData<Event<FormattableString>>()
+    val messageForUser: LiveData<Event<FormattableString>>
         get() = _messageForUser
 
     private var _searchResults = MutableLiveData<List<Audiobook>>()
@@ -377,16 +378,27 @@ class LibraryViewModel(
         viewModelScope.launch {
             // Plex will set tracks as unwatched if their parent becomes unwatched, so no need
             // for [ITrackRepository.setWatched]
-            trackRepository.markTracksInBookAsWatched(audiobook.id)
-            bookRepository.setWatched(audiobook.id)
+            val succeeded = bookRepository.setWatched(audiobook.id)
+            if (succeeded) {
+                // Clears the listener's place, so only do this once the book is marked
+                trackRepository.markTracksInBookAsWatched(audiobook.id)
+            }
+            showUserMessage(if (succeeded) R.string.marked_as_played else R.string.mark_as_played_failed)
         }
     }
 
     private fun setAudiobookUnwatched(audiobook: Audiobook) {
         Timber.i("Marking audiobook ${audiobook.id} as unwatched")
         viewModelScope.launch {
-            bookRepository.setUnwatched(audiobook.id)
+            val succeeded = bookRepository.setUnwatched(audiobook.id)
+            showUserMessage(if (succeeded) R.string.marked_as_unplayed else R.string.mark_as_unplayed_failed)
         }
+    }
+
+    private fun showUserMessage(
+        @StringRes message: Int,
+    ) {
+        _messageForUser.postEvent(FormattableString.from(message))
     }
 
     private fun hideBottomSheet() {

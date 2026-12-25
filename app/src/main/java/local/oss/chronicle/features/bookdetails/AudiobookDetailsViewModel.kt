@@ -5,14 +5,11 @@ import android.media.session.PlaybackState.*
 import android.os.Bundle
 import android.support.v4.media.session.PlaybackStateCompat
 import android.text.format.DateUtils
-import android.view.Gravity
-import android.widget.Toast
 import androidx.lifecycle.*
 import com.github.michaelbull.result.get
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.combine
 import local.oss.chronicle.R
-import local.oss.chronicle.application.Injector
 import local.oss.chronicle.data.local.IBookRepository
 import local.oss.chronicle.data.local.ITrackRepository
 import local.oss.chronicle.data.local.ITrackRepository.Companion.TRACK_NOT_FOUND
@@ -603,32 +600,25 @@ class AudiobookDetailsViewModel(
         viewModelScope.launch {
             // Plex will set tracks as unwatched if their parent becomes unwatched, so no need
             // for [ITrackRepository.setWatched]
-            trackRepository.markTracksInBookAsWatched(inputAudiobook.id)
-            bookRepository.setWatched(inputAudiobook.id)
-        }
-        val toast =
-            Toast.makeText(
-                Injector.get().applicationContext(),
-                R.string.marked_as_played,
-                Toast.LENGTH_LONG,
+            val succeeded = bookRepository.setWatched(inputAudiobook.id)
+            if (succeeded) {
+                // Clears the listener's place, so only do this once the book is marked
+                trackRepository.markTracksInBookAsWatched(inputAudiobook.id)
+            }
+            showUserMessage(
+                FormattableString.from(if (succeeded) R.string.marked_as_played else R.string.mark_as_played_failed),
             )
-        toast.setGravity(Gravity.BOTTOM, 0, 200)
-        toast.show()
+        }
     }
 
     private fun setAudiobookUnwatched() {
         Timber.i("Marking audiobook as unwatched")
         viewModelScope.launch {
-            bookRepository.setUnwatched(inputAudiobook.id)
-        }
-        val toast =
-            Toast.makeText(
-                Injector.get().applicationContext(),
-                R.string.marked_as_unplayed,
-                Toast.LENGTH_LONG,
+            val succeeded = bookRepository.setUnwatched(inputAudiobook.id)
+            showUserMessage(
+                FormattableString.from(if (succeeded) R.string.marked_as_unplayed else R.string.mark_as_unplayed_failed),
             )
-        toast.setGravity(Gravity.BOTTOM, 0, 200)
-        toast.show()
+        }
     }
 
     private var _forceSyncInProgress = MutableLiveData(false)

@@ -36,6 +36,7 @@ import local.oss.chronicle.data.model.Audiobook
 import local.oss.chronicle.data.sources.plex.PlexConfig
 import local.oss.chronicle.databinding.FragmentLibraryBinding
 import local.oss.chronicle.navigation.Navigator
+import local.oss.chronicle.util.observeEvent
 import local.oss.chronicle.views.checkRadioButtonWithTag
 import timber.log.Timber
 import javax.inject.Inject
@@ -197,10 +198,8 @@ class LibraryFragment : Fragment() {
             prefsRepo.libraryBookViewStyle = key
         }
 
-        viewModel.messageForUser.observe(viewLifecycleOwner) {
-            if (!it.hasBeenHandled) {
-                Toast.makeText(context, it.getContentIfNotHandled(), LENGTH_SHORT).show()
-            }
+        viewModel.messageForUser.observeEvent(viewLifecycleOwner) { message ->
+            Toast.makeText(context, message.format(resources), LENGTH_SHORT).show()
         }
 
         val behavior = (binding.filterView.layoutParams) as CoordinatorLayout.LayoutParams

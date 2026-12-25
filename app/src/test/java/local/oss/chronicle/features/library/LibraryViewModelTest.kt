@@ -304,6 +304,7 @@ class LibraryViewModelTest {
 
             // Given: an unplayed book (viewCount == 0)
             val unplayed = testBooks[0].copy(viewCount = 0L)
+            `when`(bookRepository.setWatched(unplayed.id)).thenReturn(true)
 
             // When: the user long-presses it
             viewModel.promptToggleWatched(unplayed)
@@ -325,7 +326,27 @@ class LibraryViewModelTest {
             verify(trackRepository).markTracksInBookAsWatched(unplayed.id)
             verify(bookRepository).setWatched(unplayed.id)
             verify(bookRepository, never()).setUnwatched(unplayed.id)
+            assertThat(viewModel.shownMessage(), `is`(R.string.marked_as_played))
         }
+
+    @Test
+    fun `marking as played keeps the listener's place when Plex can't be reached`() =
+        runTest {
+            `when`(bookRepository.getAllBooks()).thenReturn(MutableLiveData(testBooks))
+            viewModel = newViewModel()
+            val unplayed = testBooks[0].copy(viewCount = 0L)
+            `when`(bookRepository.setWatched(unplayed.id)).thenReturn(false)
+
+            viewModel.promptToggleWatched(unplayed)
+            viewModel.bottomChooserState.value!!.listener.onItemClicked(FormattableString.yes)
+            advanceUntilIdle()
+
+            verify(trackRepository, never()).markTracksInBookAsWatched(unplayed.id)
+            assertThat(viewModel.shownMessage(), `is`(R.string.mark_as_played_failed))
+        }
+
+    private fun LibraryViewModel.shownMessage(): Int? =
+        (messageForUser.value?.peekContent() as? FormattableString.ResourceString)?.stringRes
 
     @Test
     fun `promptToggleWatched on a played book prompts Mark as unplayed and confirming marks unwatched`() =
@@ -336,6 +357,7 @@ class LibraryViewModelTest {
 
             // Given: a played book (viewCount > 0)
             val played = testBooks[0].copy(viewCount = 1L)
+            `when`(bookRepository.setUnwatched(played.id)).thenReturn(true)
 
             // When: the user long-presses it
             viewModel.promptToggleWatched(played)
@@ -357,6 +379,7 @@ class LibraryViewModelTest {
             verify(bookRepository).setUnwatched(played.id)
             verify(bookRepository, never()).setWatched(played.id)
             verify(trackRepository, never()).markTracksInBookAsWatched(played.id)
+            assertThat(viewModel.shownMessage(), `is`(R.string.marked_as_unplayed))
         }
 
     @Test
