@@ -6,6 +6,7 @@ import androidx.work.Operation
 import androidx.work.WorkContinuation
 import androidx.work.WorkManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -25,7 +26,9 @@ import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.never
+import org.mockito.kotlin.timeout
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyBlocking
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -403,6 +406,36 @@ class ProgressUpdaterTest {
             verify(bookRepository, never()).updateProgress(any(), any(), any())
             verify(trackRepository, never()).updateTrackProgress(any(), any(), any())
         }
+
+    @Test
+    fun `saveFinalProgress still saves after the service scope is cancelled`() {
+        val book =
+            Audiobook(
+                id = "plex:100",
+                libraryId = "plex:library:1",
+                source = PlexMediaSource.MEDIA_SOURCE_ID_PLEX,
+                title = "Test Book",
+            )
+        val track1 = MediaItemTrack(id = "plex:101", parentKey = book.id, index = 1, duration = 600_000L)
+        val track2 = MediaItemTrack(id = "plex:102", parentKey = book.id, index = 2, duration = 600_000L)
+        val state =
+            PlaybackState(
+                audiobook = book,
+                tracks = listOf(track1, track2),
+                currentTrackIndex = 1,
+                currentTrackPositionMs = 80_000L,
+                isPlaying = true,
+            )
+        whenever(playbackStateController.state).thenReturn(MutableStateFlow(state))
+
+        // MediaPlayerService.onDestroy() cancels its scope right after requesting the save
+        testScope.cancel()
+        progressUpdater.saveFinalProgress(trackId = track2.id, progress = 90_000L)
+
+        verifyBlocking(trackRepository, timeout(5_000)) { updateTrackProgress(eq(90_000L), eq(track2.id), any()) }
+        verifyBlocking(bookRepository, timeout(5_000)) { updateProgress(eq(book.id), any(), eq(690_000L)) }
+        verify(mockWorkContinuation, timeout(5_000)).enqueue()
+    }
 
     // Normal track operation (no mismatch) is already verified by existing tests like
     // "updateProgress reads from PlaybackStateController not database"

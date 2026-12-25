@@ -730,9 +730,13 @@ class MediaPlayerService :
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
 
-        // Ensures that players will not block being removed as a foreground service
-        exoPlayer.stop()
-        exoPlayer.clearMediaItems()
+        // Swiping the app away shouldn't interrupt a book that is playing; the notification still
+        // offers playback controls. If nothing is playing, shut down. The queue is deliberately
+        // left alone: clearing it resets the position to 0, which onDestroy would then save.
+        if (!exoPlayer.shouldKeepPlayingInBackground()) {
+            exoPlayer.stop()
+            stopService()
+        }
     }
 
     override fun onDestroy() {
@@ -748,17 +752,12 @@ class MediaPlayerService :
         val metadata = mediaController.metadata
         val trackId = metadata?.id
         Timber.d("onDestroy: metadata=${if (metadata != null) "present" else "null"}, trackId=$trackId")
-        if (trackId != null && trackId != TRACK_NOT_FOUND) {
-            val finalPosition = currentPlayer?.currentPosition ?: 0L
+        val finalPosition = currentPlayer?.positionToSaveOnShutdown()
+        if (trackId != null && trackId != TRACK_NOT_FOUND && finalPosition != null) {
             Timber.d("onDestroy: Sending final progress update for trackId=$trackId, position=$finalPosition")
-            progressUpdater.updateProgress(
-                trackId,
-                PLEX_STATE_STOPPED,
-                finalPosition,
-                true,
-            )
+            progressUpdater.saveFinalProgress(trackId, finalPosition)
         } else {
-            Timber.d("onDestroy: Skipping progress update - no valid track metadata available")
+            Timber.d("onDestroy: Skipping progress update - no valid track or position available")
         }
 
         // Clear playback state in controller
@@ -802,6 +801,8 @@ class MediaPlayerService :
         serviceJob.cancel()
 
         exoPlayer.removeListener(playerEventListener)
+        // Also drops any wake/Wi-Fi lock held for playback
+        exoPlayer.release()
 
         ServiceUtils.notifyServiceStopped(this)
         super.onDestroy()

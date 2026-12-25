@@ -7,6 +7,7 @@ import android.support.v4.media.session.PlaybackStateCompat
 import androidx.work.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import local.oss.chronicle.data.local.IBookRepository
 import local.oss.chronicle.data.local.ITrackRepository
@@ -44,6 +45,15 @@ interface ProgressUpdater {
         playbackState: String,
         progress: Long,
         forceNetworkUpdate: Boolean,
+    )
+
+    /**
+     * Saves progress one last time as the player service shuts down, both locally and to the
+     * server. Unlike [updateProgress], this is not cancelled along with the service's scope.
+     */
+    fun saveFinalProgress(
+        trackId: String,
+        progress: Long,
     )
 
     /** Update progress without providing any parameters */
@@ -88,6 +98,9 @@ class SimpleProgressUpdater
 
         /** Tracks the number of times [updateLocalProgress] has been called this session */
         private var tickCounter = 0L
+
+        /** Outlives the service, whose own scope is cancelled as soon as it is destroyed */
+        private val finalSaveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         private val handler = Handler(Looper.getMainLooper())
         private val updateProgressAction = { startRegularProgressUpdates() }
@@ -194,119 +207,162 @@ class SimpleProgressUpdater
             val currentTime = System.currentTimeMillis()
             serviceScope.launch(context = serviceScope.coroutineContext + Dispatchers.IO) {
                 // Read from PlaybackStateController to avoid race condition when switching libraries
-                val state = playbackStateController.state.value
-                val book = state.audiobook
-                val stateCurrentTrack = state.currentTrack
-                val tracks = state.tracks
-
-                // Validate that we're updating the correct track (edge case: rapid track switching)
-                // If there's a mismatch, check if it's a legitimate track transition within the same audiobook
-                val trackIndex = tracks.indexOfFirst { it.id == trackId }
-                
-                if (stateCurrentTrack == null || stateCurrentTrack.id != trackId) {
-                    if (trackIndex == -1) {
-                        // Track not found in current audiobook - this is likely a library switch or different audiobook
-                        Timber.w(
-                            "Track mismatch in updateProgress: requested=$trackId, " +
-                                "current=${stateCurrentTrack?.id}, not found in track list. Skipping update to avoid race condition.",
-                        )
-                        return@launch
-                    } else {
-                        // Track found in track list - this is a legitimate track transition (e.g., auto-advance to next track)
-                        Timber.i(
-                            "Track transition detected in updateProgress: from ${stateCurrentTrack?.id} to $trackId " +
-                                "(new track index=$trackIndex). Proceeding with update.",
-                        )
-                    }
-                }
-
-                // No reason to update if the book doesn't exist
-                if (book == null) {
-                    Timber.w("No book in PlaybackState for track $trackId, skipping update")
-                    return@launch
-                }
-
-                // Get the actual track we're updating (either from state or from track list if transitioning)
-                val track = if (trackIndex >= 0) tracks[trackIndex] else null
-                
-                if (track == null) {
-                    Timber.w("Track $trackId not found in track list, skipping update")
-                    return@launch
-                }
-
-                val bookId = book.id
-                val bookProgress = tracks.getTrackStartTime(track) + progress
-                val bookDuration = tracks.getDuration()
-
-                // [ChapterDebug] Log the difference between player position and DB saved progress
-                Timber.d(
-                    "[ChapterDebug] ProgressUpdater.updateProgress: " +
-                        "playerPosition=$progress, " +
-                        "dbProgress=${track.progress}, " +
-                        "diff=${progress - track.progress}, " +
-                        "trackId=$trackId, " +
-                        "playbackState=$playbackState",
+                writeProgress(
+                    state = playbackStateController.state.value,
+                    trackId = trackId,
+                    playbackState = playbackState,
+                    progress = progress,
+                    currentTime = currentTime,
+                    forceNetworkUpdate = forceNetworkUpdate,
                 )
+            }
+        }
 
-                // Update PlaybackStateController with current position
-                if (trackIndex >= 0) {
-                    playbackStateController.updatePosition(trackIndex, progress)
-                }
-
-                // Use the current progress from the player, not the stale value from DB
-                val trackWithCurrentProgress = track.copy(progress = progress)
-
-                // [ChapterDebug] Calculate expected chapter based on player position vs DB position
-                val chapters = if (book?.chapters?.isNotEmpty() == true) book.chapters else tracks.asChapterList(bookId)
-                if (chapters.isNotEmpty()) {
-                    val chapterFromPlayerPos = chapters.getChapterAt(trackId, progress)
-                    val chapterFromDbPos = chapters.getChapterAt(trackId, track.progress)
-                    Timber.d(
-                        "[ChapterDebug] ProgressUpdater BEFORE update: " +
-                            "chapterFromPlayerPos='${chapterFromPlayerPos.title}' (idx=${chapterFromPlayerPos.index}), " +
-                            "chapterFromDbPos='${chapterFromDbPos.title}' (idx=${chapterFromDbPos.index}), " +
-                            "willUsePlayerPos=$progress",
-                    )
-                }
-
-                // Keep calling currentlyPlaying.update() for backward compatibility
-                // This will be a no-op once CurrentlyPlayingSingleton fully observes the controller
-                currentlyPlaying.update(
-                    book = book ?: EMPTY_AUDIOBOOK,
-                    track = trackWithCurrentProgress,
-                    tracks = tracks,
-                )
-
-                // Update local DB
-                if (!prefsRepo.debugOnlyDisableLocalProgressTracking) {
-                    updateLocalProgress(
-                        bookId = bookId,
+        override fun saveFinalProgress(
+            trackId: String,
+            progress: Long,
+        ) {
+            if (trackId == TRACK_NOT_FOUND) {
+                return
+            }
+            // Read the state now: it may be cleared or replaced before the write runs
+            val state = playbackStateController.state.value
+            val currentTime = System.currentTimeMillis()
+            finalSaveScope.launch {
+                try {
+                    writeProgress(
+                        state = state,
+                        trackId = trackId,
+                        playbackState = MediaPlayerService.PLEX_STATE_STOPPED,
+                        progress = progress,
                         currentTime = currentTime,
-                        trackProgress = progress,
-                        trackId = trackId,
-                        bookProgress = bookProgress,
-                        tracks = tracks,
-                        bookDuration = bookDuration,
+                        forceNetworkUpdate = true,
                     )
-                } else {
-                    Timber.w(
-                        "[ProgressSaveRestoreDebug] SKIPPED WRITE: debugOnlyDisableLocalProgressTracking is TRUE - " +
-                            "progress will NOT be saved to database (bookId=$bookId, trackId=$trackId, progress=$progress)",
-                    )
+                } catch (e: Exception) {
+                    Timber.e(e, "Failed to save final progress for track $trackId")
                 }
+            }
+        }
 
-                // Update server once every [networkCallFrequency] calls, or when manual updates
-                // have been specifically requested
-                if (forceNetworkUpdate || tickCounter % NETWORK_CALL_FREQUENCY == 0L) {
-                    // Pass libraryId from state to avoid DB lookup race condition
-                    updateNetworkProgress(
-                        trackId = trackId,
-                        playbackState = playbackState,
-                        trackProgress = progress,
-                        bookProgress = bookProgress,
-                        libraryId = book.libraryId,
+        private suspend fun writeProgress(
+            state: PlaybackState,
+            trackId: String,
+            playbackState: String,
+            progress: Long,
+            currentTime: Long,
+            forceNetworkUpdate: Boolean,
+        ) {
+            val book = state.audiobook
+            val stateCurrentTrack = state.currentTrack
+            val tracks = state.tracks
+
+            // Validate that we're updating the correct track (edge case: rapid track switching)
+            // If there's a mismatch, check if it's a legitimate track transition within the same audiobook
+            val trackIndex = tracks.indexOfFirst { it.id == trackId }
+
+            if (stateCurrentTrack == null || stateCurrentTrack.id != trackId) {
+                if (trackIndex == -1) {
+                    // Track not found in current audiobook - this is likely a library switch or different audiobook
+                    Timber.w(
+                        "Track mismatch in updateProgress: requested=$trackId, " +
+                            "current=${stateCurrentTrack?.id}, not found in track list. Skipping update to avoid race condition.",
+                    )
+                    return
+                } else {
+                    // Track found in track list - this is a legitimate track transition (e.g., auto-advance to next track)
+                    Timber.i(
+                        "Track transition detected in updateProgress: from ${stateCurrentTrack?.id} to $trackId " +
+                            "(new track index=$trackIndex). Proceeding with update.",
                     )
                 }
+            }
+
+            // No reason to update if the book doesn't exist
+            if (book == null) {
+                Timber.w("No book in PlaybackState for track $trackId, skipping update")
+                return
+            }
+
+            // Get the actual track we're updating (either from state or from track list if transitioning)
+            val track = if (trackIndex >= 0) tracks[trackIndex] else null
+
+            if (track == null) {
+                Timber.w("Track $trackId not found in track list, skipping update")
+                return
+            }
+
+            val bookId = book.id
+            val bookProgress = tracks.getTrackStartTime(track) + progress
+            val bookDuration = tracks.getDuration()
+
+            // [ChapterDebug] Log the difference between player position and DB saved progress
+            Timber.d(
+                "[ChapterDebug] ProgressUpdater.updateProgress: " +
+                    "playerPosition=$progress, " +
+                    "dbProgress=${track.progress}, " +
+                    "diff=${progress - track.progress}, " +
+                    "trackId=$trackId, " +
+                    "playbackState=$playbackState",
+            )
+
+            // Update PlaybackStateController with current position
+            if (trackIndex >= 0) {
+                playbackStateController.updatePosition(trackIndex, progress)
+            }
+
+            // Use the current progress from the player, not the stale value from DB
+            val trackWithCurrentProgress = track.copy(progress = progress)
+
+            // [ChapterDebug] Calculate expected chapter based on player position vs DB position
+            val chapters = if (book?.chapters?.isNotEmpty() == true) book.chapters else tracks.asChapterList(bookId)
+            if (chapters.isNotEmpty()) {
+                val chapterFromPlayerPos = chapters.getChapterAt(trackId, progress)
+                val chapterFromDbPos = chapters.getChapterAt(trackId, track.progress)
+                Timber.d(
+                    "[ChapterDebug] ProgressUpdater BEFORE update: " +
+                        "chapterFromPlayerPos='${chapterFromPlayerPos.title}' (idx=${chapterFromPlayerPos.index}), " +
+                        "chapterFromDbPos='${chapterFromDbPos.title}' (idx=${chapterFromDbPos.index}), " +
+                        "willUsePlayerPos=$progress",
+                )
+            }
+
+            // Keep calling currentlyPlaying.update() for backward compatibility
+            // This will be a no-op once CurrentlyPlayingSingleton fully observes the controller
+            currentlyPlaying.update(
+                book = book ?: EMPTY_AUDIOBOOK,
+                track = trackWithCurrentProgress,
+                tracks = tracks,
+            )
+
+            // Update local DB
+            if (!prefsRepo.debugOnlyDisableLocalProgressTracking) {
+                updateLocalProgress(
+                    bookId = bookId,
+                    currentTime = currentTime,
+                    trackProgress = progress,
+                    trackId = trackId,
+                    bookProgress = bookProgress,
+                    tracks = tracks,
+                    bookDuration = bookDuration,
+                )
+            } else {
+                Timber.w(
+                    "[ProgressSaveRestoreDebug] SKIPPED WRITE: debugOnlyDisableLocalProgressTracking is TRUE - " +
+                        "progress will NOT be saved to database (bookId=$bookId, trackId=$trackId, progress=$progress)",
+                )
+            }
+
+            // Update server once every [networkCallFrequency] calls, or when manual updates
+            // have been specifically requested
+            if (forceNetworkUpdate || tickCounter % NETWORK_CALL_FREQUENCY == 0L) {
+                // Pass libraryId from state to avoid DB lookup race condition
+                updateNetworkProgress(
+                    trackId = trackId,
+                    playbackState = playbackState,
+                    trackProgress = progress,
+                    bookProgress = bookProgress,
+                    libraryId = book.libraryId,
+                )
             }
         }
 

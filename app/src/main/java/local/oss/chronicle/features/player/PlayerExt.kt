@@ -129,3 +129,16 @@ fun Player.skipToPrevious(
     seekTo(containingTrackIndex, previousChapter.startTimeOffset)
     progressUpdater.updateProgressWithoutParameters()
 }
+
+/** Whether playback should carry on after the user swipes the app away from recents */
+fun Player.shouldKeepPlayingInBackground(): Boolean =
+    playWhenReady &&
+        mediaItemCount > 0 &&
+        playbackState != Player.STATE_IDLE &&
+        playbackState != Player.STATE_ENDED
+
+/**
+ * The position to save when the player service shuts down, or null if the queue is empty. An empty
+ * queue always reports position 0, and saving that would wipe the listener's progress.
+ */
+fun Player.positionToSaveOnShutdown(): Long? = if (mediaItemCount > 0) currentPosition else null
