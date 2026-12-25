@@ -56,7 +56,9 @@ import timber.log.Timber
 import javax.inject.Inject
 
 @ActivityScope
-class MainActivity : AppCompatActivity(), OpenSheetsOwner {
+class MainActivity :
+    AppCompatActivity(),
+    OpenSheetsOwner {
     @Inject
     lateinit var localBroadcastManager: LocalBroadcastManager
 
