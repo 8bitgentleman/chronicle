@@ -86,6 +86,5 @@ class BookRepositoryRefreshTest {
         ),
     )
 
-    private fun localBook(id: String) =
-        Audiobook(id = id, libraryId = "plex:library:1", source = 1L, title = id, isCached = true)
+    private fun localBook(id: String) = Audiobook(id = id, libraryId = "plex:library:1", source = 1L, title = id, isCached = true)
 }

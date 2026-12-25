@@ -415,8 +415,7 @@ fun MediaItemTrack.toMediaMetadata(plexConfig: PlexConfig): MediaMetadataCompat 
 }
 
 /** One chapter per track, for books without chapter data */
-fun List<MediaItemTrack>.asChapterList(bookId: String = NO_AUDIOBOOK_FOUND_ID): List<Chapter> =
-    map { it.asChapter(bookId) }
+fun List<MediaItemTrack>.asChapterList(bookId: String = NO_AUDIOBOOK_FOUND_ID): List<Chapter> = map { it.asChapter(bookId) }
 
 /** A chapter spanning the whole track. Chapter offsets are relative to the track, so it starts at 0 */
 fun MediaItemTrack.asChapter(bookId: String = NO_AUDIOBOOK_FOUND_ID): Chapter {
