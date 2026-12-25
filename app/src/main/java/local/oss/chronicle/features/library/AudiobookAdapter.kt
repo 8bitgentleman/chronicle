@@ -185,6 +185,7 @@ class AudiobookDiffCallback : DiffUtil.ItemCallback<Audiobook>() {
     ): Boolean {
         return oldItem.thumb == newItem.thumb && oldItem.title == newItem.title &&
             oldItem.author == newItem.author && oldItem.isCached == newItem.isCached &&
-            oldItem.progress == newItem.progress
+            oldItem.progress == newItem.progress && oldItem.duration == newItem.duration &&
+            oldItem.viewCount == newItem.viewCount
     }
 }

@@ -155,7 +155,7 @@ class LibraryViewModel(
                     )
 
             // If nothing has changed, return prevBooks
-            if (prevBooks.map { it.id } == results.map { it.id }) {
+            if (prevBooks == results) {
                 return@QuintLiveDataAsync prevBooks
             }
 

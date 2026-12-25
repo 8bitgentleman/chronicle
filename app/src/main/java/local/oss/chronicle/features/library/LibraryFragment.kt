@@ -13,7 +13,6 @@ import androidx.core.view.MenuProvider
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView.Adapter.StateRestorationPolicy
@@ -22,9 +21,6 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDE
 import com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_HIDDEN
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import local.oss.chronicle.R
 import local.oss.chronicle.application.MainActivity
 import local.oss.chronicle.data.local.PrefsRepo
@@ -97,48 +93,24 @@ class LibraryFragment : Fragment() {
 
         binding.libraryGrid.adapter = adapter
 
+        // Progress changes every second during playback, which shouldn't make covers flicker
+        binding.libraryGrid.itemAnimator?.changeDuration = 0
+
+        var shownListSettings: List<Any>? = null
         viewModel.books.observe(viewLifecycleOwner) { books ->
-            // Adapter is always non-null between view creation and view destruction
-            checkNotNull(adapter) { "Adapter must not be null while view exists" }
-
-            // If there are no previous books, submit normally
-            if (adapter!!.currentList.isEmpty()) {
-                Timber.i("Updating book list: no previous books")
-                adapter!!.submitList(books)
-                return@observe
-            }
-
-            // Sometimes [books] will be the same as [adapter.currentList] so don't do any
-            // submission/diffing if that's the case
-            //
-            // Check if the new list differs from the current. We really should be using a normal
-            // RecyclerView.Adapter and not a ListAdapter for this, as ListAdapter only provides
-            // access to an immutable copy of a list, not the list itself.
-            //
-            // This operation is worst case O(n), which is bad for users with huge libraries
-            lifecycleScope.launch {
-                val isNewList =
-                    withContext(Dispatchers.IO) {
-                        val currentList = adapter?.currentList ?: return@withContext true
-                        if (books.size != currentList.size) {
-                            Timber.i("Updating: different size!")
-                            return@withContext true
-                        }
-                        // compare lists by id, faster than doing a full .equals() comparison
-                        for (index in books.indices) {
-                            if (books[index].id != currentList[index].id) {
-                                Timber.i("Updating: different ids!")
-                                return@withContext true
-                            }
-                        }
-                        return@withContext false
-                    }
-                if (isNewList) {
-                    // submit an empty list to force a scroll-to-top, then when it is done, submit
-                    // the real list
-                    Timber.i("Updating book list: scroll to top")
-                    adapter!!.submitList(null) { adapter?.submitList(books) }
+            val listSettings =
+                with(prefsRepo) {
+                    listOf(bookSortKey, isLibrarySortedDescending, hidePlayedAudiobooks, offlineMode)
                 }
+            val isListArrangedDifferently = shownListSettings != null && shownListSettings != listSettings
+            shownListSettings = listSettings
+            if (isListArrangedDifferently) {
+                // submit an empty list to force a scroll-to-top, then when it is done, submit
+                // the real list
+                Timber.i("Updating book list: scroll to top")
+                adapter?.submitList(null) { adapter?.submitList(books) }
+            } else {
+                adapter?.submitList(books)
             }
         }
 

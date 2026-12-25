@@ -8,6 +8,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.ObsoleteCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -402,6 +403,31 @@ class LibraryViewModelTest {
             verify(bookRepository, never()).setUnwatched(anyString())
             verify(trackRepository, never()).markTracksInBookAsWatched(anyString())
         }
+
+    @Test
+    fun `books are updated when only their played status changes`() =
+        runTest {
+            val allBooks = MutableLiveData(testBooks)
+            `when`(bookRepository.getAllBooks()).thenReturn(allBooks)
+            viewModel = newViewModel()
+            var shown = emptyList<Audiobook>()
+            viewModel.books.observeForever { shown = it }
+            waitUntil { shown.size == testBooks.size }
+
+            allBooks.value = testBooks.map { it.copy(viewCount = 7L) }
+
+            waitUntil { shown.isNotEmpty() && shown.all { it.viewCount == 7L } }
+        }
+
+    /** The list is put together on another thread, so the test's scheduler can't wait for it */
+    private fun TestScope.waitUntil(condition: () -> Boolean) {
+        repeat(200) {
+            advanceUntilIdle()
+            if (condition()) return
+            Thread.sleep(10)
+        }
+        throw AssertionError("Condition wasn't met in time")
+    }
 
     private fun newViewModel(): LibraryViewModel =
         LibraryViewModel(
