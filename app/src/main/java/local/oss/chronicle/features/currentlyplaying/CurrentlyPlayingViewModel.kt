@@ -7,7 +7,6 @@ import android.content.SharedPreferences
 import android.os.Bundle
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.PlaybackStateCompat
-import android.support.v4.media.session.PlaybackStateCompat.STATE_PAUSED
 import android.text.format.DateUtils
 import android.view.Gravity
 import android.widget.Toast
@@ -440,10 +439,9 @@ class CurrentlyPlayingViewModel(
             mediaServiceConnection.playbackState.value?.let { playbackState ->
                 when {
                     forcePlay -> transportControls.playFromMediaId(bookId, extras)
-                    playbackState.state == STATE_PAUSED -> transportControls.play()
                     playbackState.isPlaying -> transportControls.pause()
-                    else -> {
-                    } // do nothing?
+                    // Paused, or stopped by an error, in which case the service loads the book again
+                    else -> transportControls.play()
                 }
             }
         }
@@ -586,7 +584,7 @@ class CurrentlyPlayingViewModel(
             showOptionsMenu(
                 title =
                     FormattableString.from(
-                        R.string.warning_jump_to_chapter_will_clear_progress,
+                        R.string.prompt_jump_to_chapter,
                     ),
                 options = listOf(FormattableString.yes, FormattableString.no),
                 listener =

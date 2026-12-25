@@ -2,6 +2,7 @@ package local.oss.chronicle.features.currentlyplaying
 
 import android.content.SharedPreferences
 import android.support.v4.media.session.MediaControllerCompat
+import android.support.v4.media.session.PlaybackStateCompat
 import android.text.format.DateUtils
 import android.util.Log
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
@@ -27,6 +28,9 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * Tests for CurrentlyPlayingViewModel.seekTo() method.
@@ -40,6 +44,8 @@ import org.junit.Test
  * - AudiobookMediaSessionCallback.onSeekTo() will then add the chapter offset
  */
 @ExperimentalCoroutinesApi
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [33])
 class CurrentlyPlayingViewModelSeekTest {
     @get:Rule
     val instantTaskExecutorRule = InstantTaskExecutorRule()
@@ -239,5 +245,18 @@ class CurrentlyPlayingViewModelSeekTest {
             // Then transportControls.seekTo() should be called with 2500000ms (chapter-relative)
             // NOT with 12500000ms (absolute position)
             verify { mockTransportControls.seekTo(2500000L) }
+        }
+
+    @Test
+    fun `play button plays again after an error stopped playback`() =
+        runTest {
+            val failed = mockk<PlaybackStateCompat> { every { state } returns PlaybackStateCompat.STATE_ERROR }
+            every { mockMediaServiceConnection.isConnected } returns MutableLiveData(true)
+            every { mockMediaServiceConnection.playbackState } returns MutableLiveData(failed)
+            (viewModel.audiobook as MutableLiveData<Audiobook?>).value = testAudiobook
+
+            viewModel.play()
+
+            verify { mockTransportControls.play() }
         }
 }

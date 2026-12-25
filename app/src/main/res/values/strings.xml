@@ -118,7 +118,7 @@
     <string name="skip_forwards_reached_last_chapter">You already reached the last chapter/track</string>
     <string name="skip_backwards">Skip backwards</string>
     <string name="pause_play_button">Pause/Play button</string>
-    <string name="warning_jump_to_chapter_will_clear_progress">This will clear your saved progress. Continue?</string>
+    <string name="prompt_jump_to_chapter">Move your place to this chapter?</string>
     <string name="playback_error">Playback error: %1$s</string>
     <string name="playback_error_401">Playback error (401): Not authorized</string>
     <string name="playback_error_503">Playback error (503): Server unavailable</string>

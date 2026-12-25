@@ -509,7 +509,7 @@ class AudiobookDetailsViewModel(
             showOptionsMenu(
                 title =
                     FormattableString.from(
-                        R.string.warning_jump_to_chapter_will_clear_progress,
+                        R.string.prompt_jump_to_chapter,
                     ),
                 options = listOf(FormattableString.yes, FormattableString.no),
                 listener =
