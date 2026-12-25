@@ -1,8 +1,12 @@
 package local.oss.chronicle.data.sources.plex
 
 import android.content.Context
+import android.net.Uri
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
+import com.tonyodev.fetch2.Download
 import com.tonyodev.fetch2.Fetch
+import com.tonyodev.fetch2.Status
+import com.tonyodev.fetch2core.Func
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -15,6 +19,8 @@ import local.oss.chronicle.data.local.PrefsRepo
 import local.oss.chronicle.data.model.Audiobook
 import local.oss.chronicle.data.model.MediaItemTrack
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -22,6 +28,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 /**
  * Tests the filesystem-vs-database reconcile (phantom "downloaded" books).
@@ -43,6 +50,7 @@ class CachedFileManagerReconcileTest {
     val tempFolder = TemporaryFolder()
 
     private lateinit var fetch: Fetch
+    private var fetchDownloads = emptyList<Download>()
     private lateinit var prefsRepo: PrefsRepo
     private lateinit var trackRepository: ITrackRepository
     private lateinit var bookRepository: IBookRepository
@@ -50,11 +58,15 @@ class CachedFileManagerReconcileTest {
     private lateinit var context: Context
 
     private val bookId = "plex:100"
-    private val trackId = "plex:t1"
+    private val trackId = "plex:1"
 
     @Before
     fun setUp() {
         fetch = mockk(relaxed = true)
+        every { fetch.getDownloads(any()) } answers {
+            firstArg<Func<List<Download>>>().call(fetchDownloads)
+            fetch
+        }
         prefsRepo = mockk(relaxed = true)
         trackRepository = mockk(relaxed = true)
         bookRepository = mockk(relaxed = true)
@@ -240,5 +252,78 @@ class CachedFileManagerReconcileTest {
             manager().refreshTrackDownloadedStatus()
 
             coVerify { bookRepository.update(match { it.id == bookId && it.isCached }) }
+        }
+
+    // -------------------------------------------------------------------------
+    // Fetch writes to the final file from the start, so files can be incomplete.
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `cancelled download is deleted and not marked downloaded`() =
+        runTest {
+            val file = trackOnDisk(cached = false)
+            fetchDownloads = listOf(download(file, Status.CANCELLED))
+
+            manager().onDownloadsFinished(bookId, fetchDownloads)
+
+            assertFalse(file.exists())
+            coVerify(exactly = 0) { trackRepository.updateCachedStatus(any(), true) }
+            coVerify(exactly = 0) { bookRepository.update(any()) }
+        }
+
+    @Test
+    fun `completed download is marked downloaded`() =
+        runTest {
+            val file = trackOnDisk(cached = false)
+            fetchDownloads = listOf(download(file, Status.COMPLETED))
+
+            manager().onDownloadsFinished(bookId, fetchDownloads)
+
+            assertTrue(file.exists())
+            coVerify { trackRepository.updateCachedStatus(trackId, true) }
+            coVerify { bookRepository.update(match { it.id == bookId && it.isCached }) }
+        }
+
+    @Test
+    fun `clearing a completed download from Fetch keeps the file`() =
+        runTest {
+            val file = trackOnDisk(cached = true)
+
+            manager().onDownloadsFinished(bookId, listOf(download(file, Status.REMOVED)))
+
+            assertTrue(file.exists())
+            coVerify(exactly = 0) { trackRepository.updateCachedStatus(any(), any()) }
+        }
+
+    @Test
+    fun `opening a book while it downloads does not mark it downloaded`() =
+        runTest {
+            val file = trackOnDisk(cached = false)
+            fetchDownloads = listOf(download(file, Status.DOWNLOADING))
+
+            manager().refreshDownloadedStatusForBook(bookId)
+            manager().refreshTrackDownloadedStatus()
+
+            assertTrue(file.exists())
+            coVerify(exactly = 0) { trackRepository.updateCachedStatus(any(), true) }
+            coVerify(exactly = 0) { bookRepository.update(any()) }
+        }
+
+    private fun trackOnDisk(cached: Boolean): File {
+        val track =
+            MediaItemTrack(id = trackId, parentKey = bookId, media = "/library/parts/1/1/file.mp3", cached = cached)
+        coEvery { trackRepository.getTracksForAudiobookAsync(bookId) } returns listOf(track)
+        coEvery { bookRepository.getAudiobookAsync(bookId) } returns
+            Audiobook(id = bookId, libraryId = "plex:library:1", source = 1L, isCached = cached)
+        return tempFolder.newFile(track.getCachedFileName()).apply { writeBytes(ByteArray(10) { 1 }) }
+    }
+
+    private fun download(
+        file: File,
+        status: Status,
+    ): Download =
+        mockk {
+            every { this@mockk.status } returns status
+            every { fileUri } returns Uri.parse("file://${file.absolutePath}")
         }
 }

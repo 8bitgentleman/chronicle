@@ -12,7 +12,9 @@ import androidx.work.*
 import com.tonyodev.fetch2.*
 import com.tonyodev.fetch2core.DownloadBlock
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import local.oss.chronicle.BuildConfig
 import local.oss.chronicle.application.Injector
 import local.oss.chronicle.data.local.IBookRepository
@@ -28,6 +30,7 @@ import timber.log.Timber
 import java.io.File
 import java.io.FileFilter
 import javax.inject.Inject
+import kotlin.coroutines.resume
 
 interface ICachedFileManager {
     enum class CacheStatus { CACHED, CACHING, NOT_CACHED }
@@ -352,30 +355,63 @@ class CachedFileManager
                         val downloads = fetchGroup.downloads
                         Timber.i(downloads.joinToString { it.status.toString() })
                         activeDownloads.remove(bookId)
-                        val downloadSuccess =
-                            downloads.all { it.error == Error.NONE } && downloads.isNotEmpty()
-                        if (downloadSuccess) {
-                            scopeManager.launchSafe(
-                                tag = "update-cache-status-$bookId",
-                                onError = { error ->
-                                    Timber.e("Failed to update cache status for book $bookId: ${error.message}")
-                                },
-                            ) {
-                                withContext(Dispatchers.IO) {
-                                    Timber.i("Book download success for ($bookId)")
-                                    val tracksForBook =
-                                        trackRepository.getAllTracksAsync().filter { it.parentKey == bookId }
-                                    tracksForBook.forEach { track ->
-                                        trackRepository.updateCachedStatus(track.id, true)
-                                    }
-                                    Timber.i("Marked ${tracksForBook.size} tracks as cached for ($bookId)")
-                                    bookRepository.updateCachedStatus(bookId, true)
-                                }
-                            }
+                        // Fetch also reports downloads as finished when they are removed from its records, which
+                        // happens after they succeeded or while the book is being deleted
+                        if (downloads.any { it.status == Status.REMOVED || it.status == Status.DELETED }) {
+                            return
+                        }
+                        scopeManager.launchSafe(
+                            tag = "update-cache-status-$bookId",
+                            onError = { error ->
+                                Timber.e("Failed to update cache status for book $bookId: ${error.message}")
+                            },
+                        ) {
+                            onDownloadsFinished(bookId, downloads)
                         }
                     }
                 },
             )
+        }
+
+        /**
+         * Updates the downloaded status of a book once none of its [downloads] are running anymore,
+         * and deletes what is left of the ones which were cancelled or failed.
+         */
+        internal suspend fun onDownloadsFinished(
+            bookId: String,
+            downloads: List<Download>,
+        ) {
+            withContext(Dispatchers.IO) {
+                downloads
+                    .filter { it.status == Status.CANCELLED || it.status == Status.FAILED }
+                    .mapNotNull { it.fileUri.path }
+                    .forEach { path ->
+                        Timber.i("Deleting incomplete download $path")
+                        File(path).delete()
+                    }
+                refreshDownloadedStatusForBook(bookId)
+            }
+        }
+
+        /**
+         * Names of files which Fetch hasn't finished downloading. It writes to the final file from the
+         * start, so the file existing doesn't mean that it is complete.
+         */
+        private suspend fun getIncompleteFileNames(): Set<String> {
+            val downloads =
+                withTimeoutOrNull(FETCH_QUERY_TIMEOUT_MS) {
+                    suspendCancellableCoroutine<List<Download>> { continuation ->
+                        fetch.getDownloads { if (continuation.isActive) continuation.resume(it) }
+                    }
+                }
+            if (downloads == null) {
+                Timber.w("Fetch didn't report its downloads in time")
+                return emptySet()
+            }
+            return downloads
+                .groupBy { it.fileUri.lastPathSegment.orEmpty() }
+                .filterValues { sameFile -> sameFile.none { it.status == Status.COMPLETED } }
+                .keys
         }
 
         /**
@@ -439,10 +475,11 @@ class CachedFileManager
         override suspend fun refreshTrackDownloadedStatus() {
             val idToFileMap = HashMap<String, File>()
             adoptLegacyDownloadFiles(prefsRepo.cachedMediaDir)
+            val incompleteFileNames = getIncompleteFileNames()
             val trackIdsFoundOnDisk =
                 prefsRepo.cachedMediaDir.listFiles(
                     FileFilter {
-                        MediaItemTrack.cachedFilePattern.matches(it.name)
+                        MediaItemTrack.cachedFilePattern.matches(it.name) && it.name !in incompleteFileNames
                     },
                 )?.map {
                     val id = MediaItemTrack.getTrackIdFromFileName(it.name)
@@ -520,20 +557,26 @@ class CachedFileManager
                 val tracks = trackRepository.getTracksForAudiobookAsync(bookId)
                 if (tracks.isEmpty()) return@withContext
 
+                val incompleteFileNames = getIncompleteFileNames()
+
+                fun isDownloaded(track: MediaItemTrack): Boolean {
+                    val fileName = track.getCachedFileName()
+                    return fileName !in incompleteFileNames && File(cacheDir, fileName).exists()
+                }
+
                 tracks.forEach { track ->
-                    val fileExists = File(cacheDir, track.getCachedFileName()).exists()
-                    if (track.cached != fileExists) {
+                    val isDownloaded = isDownloaded(track)
+                    if (track.cached != isDownloaded) {
                         Timber.i(
                             "Reconcile book $bookId: track ${track.id} cached=${track.cached} " +
-                                "but fileExists=$fileExists — correcting",
+                                "but isDownloaded=$isDownloaded — correcting",
                         )
-                        trackRepository.updateCachedStatus(track.id, fileExists)
+                        trackRepository.updateCachedStatus(track.id, isDownloaded)
                     }
                 }
 
-                // Recompute the book-level flag: cached only when every track's file exists.
-                val allCached =
-                    tracks.all { File(cacheDir, it.getCachedFileName()).exists() }
+                // Recompute the book-level flag: cached only when every track is downloaded.
+                val allCached = tracks.all { isDownloaded(it) }
                 val book = bookRepository.getAudiobookAsync(bookId)
                 if (book != null && book.isCached != allCached) {
                     Timber.i("Reconcile book $bookId: isCached ${book.isCached} -> $allCached")
@@ -589,5 +632,7 @@ class CachedFileManager
              * See [adoptLegacyDownloadFiles].
              */
             private val COLON_CACHED_FILE_PATTERN = Regex("""plex:(\d+)\.([^.]+)""")
+
+            private const val FETCH_QUERY_TIMEOUT_MS = 5_000L
         }
     }

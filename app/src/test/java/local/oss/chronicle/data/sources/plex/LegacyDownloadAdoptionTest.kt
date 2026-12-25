@@ -2,7 +2,9 @@ package local.oss.chronicle.data.sources.plex
 
 import android.content.Context
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
+import com.tonyodev.fetch2.Download
 import com.tonyodev.fetch2.Fetch
+import com.tonyodev.fetch2core.Func
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -64,6 +66,10 @@ class LegacyDownloadAdoptionTest {
     @Before
     fun setUp() {
         fetch = mockk(relaxed = true)
+        every { fetch.getDownloads(any()) } answers {
+            firstArg<Func<List<Download>>>().call(emptyList())
+            fetch
+        }
         prefsRepo = mockk(relaxed = true)
         trackRepository = mockk(relaxed = true)
         bookRepository = mockk(relaxed = true)
