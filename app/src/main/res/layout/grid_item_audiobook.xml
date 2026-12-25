@@ -64,22 +64,6 @@
                 android:src="@drawable/ic_not_played_dog_ear"
                 android:visibility="@{audiobook.viewCount == 0L ? audiobook.progress == 0L ? View.VISIBLE : View.GONE : View.GONE}" />
 
-            <androidx.core.widget.ContentLoadingProgressBar
-                android:id="@+id/book_progress"
-                style="@style/Widget.AppCompat.ProgressBar.Horizontal"
-                android:layout_width="match_parent"
-                android:layout_height="4dp"
-                android:layout_gravity="bottom"
-                android:layout_margin="0dp"
-                android:max="@{(int) audiobook.duration}"
-                android:maxHeight="4dp"
-                android:minHeight="4dp"
-                android:progress="@{(int) audiobook.progress}"
-                android:progressBackgroundTint="@color/progressTrackTintColor"
-                android:progressTint="@color/progressTintColor"
-                android:translationZ="2dp"
-                android:visibility="@{audiobook.progress > 0L ? View.VISIBLE : View.GONE}" />
-
             <local.oss.chronicle.views.ChronicleDraweeView
                 android:id="@+id/book_cover_img"
                 serverConnected="@{serverConnected}"
@@ -93,14 +77,34 @@
                 fresco:placeholderImage="@drawable/book_cover_missing_placeholder"
                 tools:src="@drawable/book_cover_missing_placeholder" />
 
-            <View
-                android:id="@+id/library_color_bar"
-                libraryBarColor="@{audiobook.libraryId}"
+            <!-- The progress is below the library's color, so that both can be seen -->
+            <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="4dp"
+                android:layout_height="wrap_content"
                 android:layout_gravity="bottom"
                 android:elevation="6dp"
-                tools:background="#FF1976D2" />
+                android:orientation="vertical">
+
+                <View
+                    android:id="@+id/library_color_bar"
+                    libraryBarColor="@{audiobook.libraryId}"
+                    android:layout_width="match_parent"
+                    android:layout_height="4dp"
+                    tools:background="#FF1976D2" />
+
+                <androidx.core.widget.ContentLoadingProgressBar
+                    android:id="@+id/book_progress"
+                    style="@style/Widget.AppCompat.ProgressBar.Horizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="4dp"
+                    android:max="@{(int) audiobook.duration}"
+                    android:maxHeight="4dp"
+                    android:minHeight="4dp"
+                    android:progress="@{(int) audiobook.progress}"
+                    android:progressBackgroundTint="@color/progressTrackTintColor"
+                    android:progressTint="@color/progressTintColor"
+                    android:visibility="@{audiobook.progress > 0L ? View.VISIBLE : View.GONE}" />
+            </LinearLayout>
 
         </androidx.cardview.widget.CardView>
 
