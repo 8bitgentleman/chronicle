@@ -34,9 +34,11 @@ import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.timeout
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyBlocking
 import org.mockito.kotlin.whenever
+import org.mockito.kotlin.wheneverBlocking
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -88,6 +90,7 @@ class ProgressUpdaterTest {
 
         // Mock prefsRepo to allow local progress tracking
         whenever(prefsRepo.debugOnlyDisableLocalProgressTracking).thenReturn(false)
+        wheneverBlocking { bookRepository.setWatched(any()) }.thenReturn(true)
 
         // Mock WorkManager chain: beginUniqueWork().enqueue()
         whenever(
@@ -467,6 +470,19 @@ class ProgressUpdaterTest {
 
             verify(playbackStateController, never()).state
         }
+
+    @Test
+    fun `finishing a book while Plex can't be reached marks it as played once`() {
+        whenever(playbackStateController.state).thenReturn(MutableStateFlow(stateInSecondChapter()))
+        wheneverBlocking { bookRepository.setWatched("plex:100") }.thenReturn(false)
+
+        progressUpdater.updateProgress("plex:101", MediaPlayerService.PLEX_STATE_PLAYING, 500_000L, false)
+        progressUpdater.updateProgress("plex:101", MediaPlayerService.PLEX_STATE_PLAYING, 501_000L, false)
+
+        verifyBlocking(bookRepository, timeout(5_000).times(2)) { updateProgress(eq("plex:100"), any(), any()) }
+        verifyBlocking(bookRepository, timeout(5_000)) { setWatchedLocally("plex:100") }
+        verifyBlocking(bookRepository, times(1)) { setWatched("plex:100") }
+    }
 
     private fun stateInSecondChapter(): PlaybackState {
         val track = MediaItemTrack(id = "plex:101", parentKey = "plex:100", duration = 600_000L)

@@ -17,7 +17,6 @@ import local.oss.chronicle.data.model.*
 import local.oss.chronicle.data.sources.plex.PlexSyncScrobbleWorker
 import local.oss.chronicle.data.sources.plex.model.getDuration
 import local.oss.chronicle.features.currentlyplaying.CurrentlyPlaying
-import local.oss.chronicle.features.player.ProgressUpdater.Companion.BOOK_FINISHED_END_OFFSET_MILLIS
 import local.oss.chronicle.features.player.ProgressUpdater.Companion.NETWORK_CALL_FREQUENCY
 import timber.log.Timber
 import java.util.concurrent.TimeUnit
@@ -98,6 +97,8 @@ class SimpleProgressUpdater
 
         /** Tracks the number of times [updateLocalProgress] has been called this session */
         private var tickCounter = 0L
+
+        private val finishedBookTracker = FinishedBookTracker()
 
         /** Outlives the service, whose own scope is cancelled as soon as it is destroyed */
         private val finalSaveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -394,9 +395,12 @@ class SimpleProgressUpdater
                 tracks.getDuration(),
                 tracks.size,
             )
-            if (bookDuration - bookProgress <= BOOK_FINISHED_END_OFFSET_MILLIS) {
+            if (finishedBookTracker.isNewlyFinished(bookId, bookProgress, bookDuration)) {
                 Timber.i("Marking $bookId as finished")
-                bookRepository.setWatched(bookId)
+                if (!bookRepository.setWatched(bookId)) {
+                    // [PlexSyncScrobbleWorker] tells the server once it can be reached again
+                    bookRepository.setWatchedLocally(bookId)
+                }
             }
         }
 

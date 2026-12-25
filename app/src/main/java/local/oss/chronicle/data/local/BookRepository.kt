@@ -154,6 +154,9 @@ interface IBookRepository {
      */
     suspend fun setWatched(bookId: String): Boolean
 
+    /** Marks the book as played in the DB only, for when the server learns about it another way */
+    suspend fun setWatchedLocally(bookId: String)
+
     /**
      * Marks the book as not played on the server, then in the DB.
      *
@@ -447,6 +450,12 @@ class BookRepository
                     false
                 }
             }
+
+        override suspend fun setWatchedLocally(bookId: String) {
+            withContext(Dispatchers.IO) {
+                bookDao.setWatched(bookId)
+            }
+        }
 
         override suspend fun setUnwatched(bookId: String): Boolean =
             withContext(Dispatchers.IO) {
