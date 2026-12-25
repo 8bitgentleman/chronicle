@@ -1200,11 +1200,12 @@ class MediaPlayerService :
                 newPosition: Player.PositionInfo,
                 reason: Int,
             ) {
+                // The session's metadata already describes the next track when the coroutine runs
+                val trackId = finishedTrackId(oldPosition, reason)
                 serviceScope.launch(Injector.get().unhandledExceptionHandler()) {
                     if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
                         Timber.i("Playing next track")
                         // Update track progress
-                        val trackId = mediaController.metadata.id
                         if (trackId != null && trackId != TRACK_NOT_FOUND) {
                             val plexState = PLEX_STATE_PLAYING
                             withContext(Dispatchers.IO) {
@@ -1254,10 +1255,13 @@ class MediaPlayerService :
                     return
                 }
                 Timber.i("Player STATE ENDED")
+                val lastTrackId = currentPlayer?.currentMediaItem?.trackId
                 serviceScope.launch(Injector.get().unhandledExceptionHandler()) {
                     withContext(Dispatchers.IO) {
-                        // get track through tracklistmanager b/c metadata will be empty
-                        val activeTrack = trackListManager.trackList.getActiveTrack()
+                        // get track through tracklistmanager b/c metadata will be empty. Its list isn't
+                        // updated during playback, so its active track is the one playback started with
+                        val tracks = trackListManager.trackList
+                        val activeTrack = tracks.firstOrNull { it.id == lastTrackId } ?: tracks.getActiveTrack()
                         if (activeTrack.id != MediaItemTrack.EMPTY_TRACK.id) {
                             progressUpdater.updateProgress(
                                 activeTrack.id,

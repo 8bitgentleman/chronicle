@@ -148,3 +148,9 @@ fun Player.positionToSaveOnShutdown(): Long? = if (mediaItemCount > 0) currentPo
 /** The id of the track this item plays, see [toMediaSource] */
 val MediaItem.trackId: String?
     get() = (localConfiguration?.tag as? MediaDescriptionCompat)?.mediaId
+
+/** The id of the track which just played to its end, or null if the position changed for another reason */
+fun finishedTrackId(
+    oldPosition: Player.PositionInfo,
+    reason: Int,
+): String? = if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) oldPosition.mediaItem?.trackId else null
